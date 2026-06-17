@@ -41,7 +41,7 @@ export const HeistLightBackground: React.FC = () => {
         {/* Layer 2: The Live Moving Film Grain Overlaid */}
         <div className="absolute -inset-[50%] w-[200%] h-[200%] heist-animated-grain opacity-[0.24] mix-blend-multiply" />
 
-        {/* Optional: Subtle vignette to keep attention pinned onto Tokyo's central interface */}
+        {/* Optional: Subtle vignette to keep attention pinned onto Moth's central interface */}
         <div className="absolute inset-0 bg-radial-[circle_at_center,transparent_60%,rgba(249,248,246,0.4)]" />
         
       </div>

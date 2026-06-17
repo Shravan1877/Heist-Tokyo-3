@@ -19,19 +19,19 @@ type PaidTier = typeof VALID_PAID_TIERS[number];
 
 const DODO_CHECKOUT_URLS: Record<PaidTier, Record<"IN" | "US" | "GLOBAL", string>> = {
   core: {
-    IN: "https://checkout.dodopayments.com/buy/heist-core-india",
-    US: "https://checkout.dodopayments.com/buy/heist-core-usa",
-    GLOBAL: "https://checkout.dodopayments.com/buy/heist-core-global",
+    IN: "https://checkout.dodopayments.com/buy/id_core_in",
+    US: "https://checkout.dodopayments.com/buy/id_core_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_core_global",
   },
   flux: {
-    IN: "https://checkout.dodopayments.com/buy/heist-flux-india",
-    US: "https://checkout.dodopayments.com/buy/heist-flux-usa",
-    GLOBAL: "https://checkout.dodopayments.com/buy/heist-flux-global",
+    IN: "https://checkout.dodopayments.com/buy/id_flux_in",
+    US: "https://checkout.dodopayments.com/buy/id_flux_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_flux_global",
   },
   unlocked: {
-    IN: "https://checkout.dodopayments.com/buy/heist-unlocked-india",
-    US: "https://checkout.dodopayments.com/buy/heist-unlocked-usa",
-    GLOBAL: "https://checkout.dodopayments.com/buy/heist-unlocked-global",
+    IN: "https://checkout.dodopayments.com/buy/id_unlocked_in",
+    US: "https://checkout.dodopayments.com/buy/id_unlocked_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_unlocked_global",
   },
 };
 
@@ -57,15 +57,116 @@ function getCheckoutRegion(country: string): "IN" | "US" | "GLOBAL" {
   return "GLOBAL";
 }
 
+function getWebhookObject(payload: any): any {
+  return payload?.data?.object || payload?.data || payload?.subscription || payload?.payment || payload || {};
+}
+
 function getWebhookMetadata(payload: any): Record<string, any> {
-  return payload?.metadata || payload?.data?.metadata || payload?.data?.object?.metadata || payload?.subscription?.metadata || {};
+  const object = getWebhookObject(payload);
+  return object?.metadata || payload?.metadata || payload?.data?.metadata || {};
 }
 
 function isSuccessfulDodoSubscriptionEvent(payload: any): boolean {
   const eventType = String(payload?.type || payload?.event || payload?.event_type || "").toLowerCase();
-  const status = String(payload?.status || payload?.data?.status || payload?.data?.object?.status || payload?.subscription?.status || "").toLowerCase();
-  return (eventType.includes("subscription") || eventType.includes("payment")) &&
-    (eventType.includes("success") || eventType.includes("active") || eventType.includes("paid") || ["succeeded", "success", "active", "paid"].includes(status));
+  const object = getWebhookObject(payload);
+  const status = String(object?.status || payload?.status || "").toLowerCase();
+  const successfulEvents = new Set([
+    "subscription.active",
+    "subscription.renewed",
+    "subscription.activated",
+    "payment.succeeded",
+    "payment.success",
+    "checkout.session.completed",
+  ]);
+
+  return successfulEvents.has(eventType) || ["succeeded", "success", "active", "paid"].includes(status);
+}
+
+async function runMothAlertSweeper() {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return;
+
+  const nowIso = new Date().toISOString();
+  const { data: alerts, error } = await supabase
+    .from("moth_scheduled_alerts")
+    .select("*")
+    .eq("status", "pending")
+    .lte("trigger_at", nowIso)
+    .limit(25);
+
+  if (error) {
+    console.error("⚠️ Moth alert sweeper failed to fetch pending alerts:", error);
+    return;
+  }
+
+  for (const alert of alerts || []) {
+    const user_id = alert.user_id ? getSafeUUID(alert.user_id) : null;
+    const message = alert.pre_generated_message || `Heads up — ${alert.event_context}`;
+
+    if (!user_id) {
+      await supabase
+        .from("moth_scheduled_alerts")
+        .update({ status: "sent" })
+        .eq("id", alert.id);
+      continue;
+    }
+
+    try {
+      await supabase
+        .from("messages")
+        .insert([{
+          user_id,
+          role: "assistant",
+          content: message,
+          created_at: new Date().toISOString(),
+        }]);
+
+      const { data: sessionData } = await supabase
+        .from("heist_sessions")
+        .select("chat_history, session_id")
+        .eq("user_id", user_id)
+        .maybeSingle();
+
+      const updatedHistory = Array.isArray(sessionData?.chat_history) ? [...sessionData.chat_history] : [];
+      updatedHistory.push({
+        id: `moth_alert_${alert.id}`,
+        role: "assistant",
+        content: message,
+        timestamp: new Date().toISOString(),
+        notification_title: alert.notification_title || "Moth reminder",
+        event_context: alert.event_context,
+        original_event_time: alert.original_event_time,
+      });
+
+      await supabase
+        .from("heist_sessions")
+        .upsert({
+          session_id: sessionData?.session_id || getSafeUUID(`heist-session-${user_id}`),
+          user_id,
+          chat_history: updatedHistory,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (sessionStore[user_id]) {
+        sessionStore[user_id].messages.push({
+          id: `moth_alert_${alert.id}`,
+          role: "assistant",
+          content: message,
+          timestamp: new Date().toISOString(),
+        });
+        sessionStore[user_id].message_count = sessionStore[user_id].messages.length;
+      }
+
+      await supabase
+        .from("moth_scheduled_alerts")
+        .update({ status: "sent" })
+        .eq("id", alert.id);
+
+      console.log(`[Moth Alert Sweeper] Sent scheduled alert ${alert.id} for user ${user_id}.`);
+    } catch (sweeperError) {
+      console.error(`[Moth Alert Sweeper] Failed to process alert ${alert.id}:`, sweeperError);
+    }
+  }
 }
 
 app.use(express.json({ limit: "15mb" }));
@@ -132,7 +233,7 @@ const sessionStore: Record<string, InSessionState> = {};
 async function querySupermemory(q: string, userId: string): Promise<string> {
   const supermemoryKey = process.env.SUPERMEMORY_API_KEY;
   if (!supermemoryKey) {
-    // Elegant system backup context containing luxury styling rules (Tokyo's knowledge pool)
+    // Elegant system backup context containing luxury styling rules (Moth's knowledge pool)
     return `
       Styling context from HEIST Theory:
       - Deep slate, rich gray, charcoal, and dark teal complements cool undertones flawlessly.
@@ -273,7 +374,7 @@ app.post("/api/chat/batch-sync", (req, res) => {
     if (!existingIds.has(msg.id)) {
       session.messages.push({
         id: msg.id,
-        role: msg.role === "tokyo" ? "assistant" : msg.role,
+        role: msg.role === "moth" || msg.role === "tokyo" ? "assistant" : msg.role,
         content: msg.content,
         timestamp: msg.timestamp || new Date().toISOString()
       });
@@ -434,7 +535,7 @@ app.post("/api/webhooks/dodo", async (req, res) => {
 
   const metadata = getWebhookMetadata(payload);
   const rawUserId = metadata.user_id || metadata.userId || metadata.supabase_user_id;
-  const purchasedTier = normalizePaidTier(metadata.target_tier || metadata.tier || metadata.plan || payload?.data?.plan || payload?.plan);
+  const purchasedTier = normalizePaidTier(metadata.target_tier || metadata.tier || metadata.plan || getWebhookObject(payload)?.plan || getWebhookObject(payload)?.product?.metadata?.tier || payload?.plan);
 
   if (!rawUserId || !purchasedTier) {
     console.warn("⚠️ Dodo webhook missing user_id or valid purchased tier metadata.", { rawUserId, purchasedTier });
@@ -544,8 +645,8 @@ app.post("/api/upgrade-premium", (req, res) => {
   });
 });
 
-// Real-time Chat with Tokyo leveraging Groq for text & Gemini 3.5 Flash for image/multimodal
-app.post("/api/tokyo/chat", async (req, res) => {
+// Real-time Chat with Moth leveraging Groq for text & Gemini 3.5 Flash for image/multimodal
+app.post("/api/moth/chat", async (req, res) => {
   const { user_id: raw_user_id, message, history, photo, is_test, is_payment_hype, plan } = req.body;
   if (!raw_user_id) {
     return res.status(400).json({ error: "Missing user_id parameter in payload." });
@@ -696,7 +797,7 @@ app.post("/api/tokyo/chat", async (req, res) => {
     const current_time_iso = req.body.current_time_iso || new Date().toISOString();
 
     // Call Python engine
-    const pythonResponse = await fetch("http://127.0.0.1:8000/api/internal/tokyo/chat", {
+    const pythonResponse = await fetch("http://127.0.0.1:8000/api/internal/moth/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -825,7 +926,7 @@ app.post("/api/tokyo/chat", async (req, res) => {
     });
 
   } catch (err: any) {
-    console.error("Tokyo Proxy Error:", err);
+    console.error("Moth Proxy Error:", err);
     return res.status(500).json({
       error: "Gateway Proxy Error",
       message: "Sorry bestie, my engine had a small hiccup. Shall we try again?",
@@ -836,6 +937,17 @@ app.post("/api/tokyo/chat", async (req, res) => {
 
 // Configure Vite on development & start server
 async function startServer() {
+  let isSweepingMothAlerts = false;
+  setInterval(async () => {
+    if (isSweepingMothAlerts) return;
+    isSweepingMothAlerts = true;
+    try {
+      await runMothAlertSweeper();
+    } finally {
+      isSweepingMothAlerts = false;
+    }
+  }, 60 * 1000);
+
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
