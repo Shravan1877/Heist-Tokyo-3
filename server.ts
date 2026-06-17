@@ -5,7 +5,6 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { createClient } from "@supabase/supabase-js";
 import { TIER_CONFIG } from "./src/lib/tier_config.js";
-import { spawn } from "child_process";
 
 dotenv.config();
 
@@ -14,6 +13,60 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = 3000;
+
+const VALID_PAID_TIERS = ["core", "flux", "unlocked"] as const;
+type PaidTier = typeof VALID_PAID_TIERS[number];
+
+const DODO_CHECKOUT_URLS: Record<PaidTier, Record<"IN" | "US" | "GLOBAL", string>> = {
+  core: {
+    IN: "https://checkout.dodopayments.com/buy/heist-core-india",
+    US: "https://checkout.dodopayments.com/buy/heist-core-usa",
+    GLOBAL: "https://checkout.dodopayments.com/buy/heist-core-global",
+  },
+  flux: {
+    IN: "https://checkout.dodopayments.com/buy/heist-flux-india",
+    US: "https://checkout.dodopayments.com/buy/heist-flux-usa",
+    GLOBAL: "https://checkout.dodopayments.com/buy/heist-flux-global",
+  },
+  unlocked: {
+    IN: "https://checkout.dodopayments.com/buy/heist-unlocked-india",
+    US: "https://checkout.dodopayments.com/buy/heist-unlocked-usa",
+    GLOBAL: "https://checkout.dodopayments.com/buy/heist-unlocked-global",
+  },
+};
+
+function normalizePaidTier(tier: unknown): PaidTier | null {
+  const normalized = String(tier || "").toLowerCase().trim();
+  return VALID_PAID_TIERS.includes(normalized as PaidTier) ? normalized as PaidTier : null;
+}
+
+function extractRequestCountry(req: express.Request): string {
+  const headerValue = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
+  return String(
+    headerValue(req.headers["cf-ipcountry"]) ||
+    headerValue(req.headers["x-vercel-ip-country"]) ||
+    req.body?.country ||
+    req.body?.country_code ||
+    "GLOBAL"
+  ).toUpperCase().trim();
+}
+
+function getCheckoutRegion(country: string): "IN" | "US" | "GLOBAL" {
+  if (country === "IN") return "IN";
+  if (country === "US") return "US";
+  return "GLOBAL";
+}
+
+function getWebhookMetadata(payload: any): Record<string, any> {
+  return payload?.metadata || payload?.data?.metadata || payload?.data?.object?.metadata || payload?.subscription?.metadata || {};
+}
+
+function isSuccessfulDodoSubscriptionEvent(payload: any): boolean {
+  const eventType = String(payload?.type || payload?.event || payload?.event_type || "").toLowerCase();
+  const status = String(payload?.status || payload?.data?.status || payload?.data?.object?.status || payload?.subscription?.status || "").toLowerCase();
+  return (eventType.includes("subscription") || eventType.includes("payment")) &&
+    (eventType.includes("success") || eventType.includes("active") || eventType.includes("paid") || ["succeeded", "success", "active", "paid"].includes(status));
+}
 
 app.use(express.json({ limit: "15mb" }));
 
@@ -342,6 +395,86 @@ app.post("/api/admin/update-profile", (req, res) => {
   });
 });
 
+app.post("/api/checkout", (req, res) => {
+  const { user_id: raw_user_id, target_tier } = req.body;
+  const targetTier = normalizePaidTier(target_tier);
+
+  if (!raw_user_id) {
+    return res.status(400).json({ error: "Missing user_id parameter in payload." });
+  }
+
+  if (!targetTier) {
+    return res.status(400).json({ error: "Invalid target_tier. Expected core, flux, or unlocked." });
+  }
+
+  const user_id = getSafeUUID(raw_user_id);
+  const country = extractRequestCountry(req);
+  const region = getCheckoutRegion(country);
+  const checkoutUrl = DODO_CHECKOUT_URLS[targetTier][region];
+
+  return res.json({
+    checkout_url: checkoutUrl,
+    user_id,
+    target_tier: targetTier,
+    country,
+    region,
+    metadata: {
+      user_id,
+      target_tier: targetTier,
+    },
+  });
+});
+
+app.post("/api/webhooks/dodo", async (req, res) => {
+  const payload = req.body || {};
+
+  if (!isSuccessfulDodoSubscriptionEvent(payload)) {
+    return res.json({ status: "ignored" });
+  }
+
+  const metadata = getWebhookMetadata(payload);
+  const rawUserId = metadata.user_id || metadata.userId || metadata.supabase_user_id;
+  const purchasedTier = normalizePaidTier(metadata.target_tier || metadata.tier || metadata.plan || payload?.data?.plan || payload?.plan);
+
+  if (!rawUserId || !purchasedTier) {
+    console.warn("⚠️ Dodo webhook missing user_id or valid purchased tier metadata.", { rawUserId, purchasedTier });
+    return res.status(400).json({ error: "Missing required webhook metadata." });
+  }
+
+  const user_id = getSafeUUID(rawUserId);
+  const supabase = getSupabaseServerClient();
+
+  if (!supabase) {
+    return res.status(500).json({ error: "Supabase server client unavailable." });
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      is_premium: true,
+      plan: purchasedTier,
+      user_status: "STATE_4_PREMIUM",
+      monthly_groq_tokens: 0,
+      message_count: 0,
+    })
+    .eq("id", user_id);
+
+  if (error) {
+    console.error("⚠️ Failed to process Dodo webhook profile update:", error);
+    return res.status(500).json({ error: "Failed to update profile." });
+  }
+
+  if (sessionStore[user_id]) {
+    sessionStore[user_id].is_unlocked = true;
+    sessionStore[user_id].requires_paywall = false;
+    sessionStore[user_id].message_count = 0;
+    sessionStore[user_id].onboarding_step = 10;
+  }
+
+  console.log(`[Dodo Webhook] Activated ${purchasedTier} subscription for user ${user_id}.`);
+  return res.json({ status: "success" });
+});
+
 app.post("/api/upgrade-premium", (req, res) => {
   const { user_id: raw_user_id, plan: requestedPlan } = req.body;
   if (!raw_user_id) {
@@ -521,11 +654,15 @@ app.post("/api/tokyo/chat", async (req, res) => {
 
   // Resolve plan limits
   const activePlanRaw = profile.plan || plan || "free";
-  const currentPlan = activePlanRaw.toLowerCase().trim();
-  const limits = TIER_CONFIG[currentPlan] || TIER_CONFIG.free;
+  const normalizedPlan = String(activePlanRaw).toLowerCase().trim();
+  const currentPlan = TIER_CONFIG[normalizedPlan] ? normalizedPlan : "free";
+  const limits = TIER_CONFIG[currentPlan];
 
   // --- 1. Total Message Gate (Free tier capped at 10 total messages) ---
-  const cachedMessagesCount = profile.message_count ?? (sessionStore[user_id]?.message_count || 0);
+  const cachedMessagesCount = Math.max(
+    Number(profile.message_count || 0),
+    Number(sessionStore[user_id]?.message_count || 0)
+  );
   if (currentPlan === "free" && cachedMessagesCount >= 10) {
     console.log(`🚨 [PAYWALL BLOCKED] Free user ${user_id} capped: messages=${cachedMessagesCount}`);
     return res.status(403).json({
@@ -559,7 +696,7 @@ app.post("/api/tokyo/chat", async (req, res) => {
     const current_time_iso = req.body.current_time_iso || new Date().toISOString();
 
     // Call Python engine
-    const pythonResponse = await fetch("http://127.0.0.1:8500/api/internal/tokyo/chat", {
+    const pythonResponse = await fetch("http://127.0.0.1:8000/api/internal/tokyo/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -699,20 +836,6 @@ app.post("/api/tokyo/chat", async (req, res) => {
 
 // Configure Vite on development & start server
 async function startServer() {
-  // Start Python FastAPI uvicorn engine process on port 8500
-  console.log("Starting Python dual-engine backend on port 8500...");
-  const pythonProcess = spawn("python3", ["-m", "uvicorn", "backend_python:app", "--host", "0.0.0.0", "--port", "8500"], {
-    stdio: "inherit"
-  });
-
-  pythonProcess.on("error", (err) => {
-    console.error("Failed to start Python backend process:", err);
-  });
-
-  pythonProcess.on("close", (code) => {
-    console.log(`Python backend process exited with code: ${code}`);
-  });
-
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
