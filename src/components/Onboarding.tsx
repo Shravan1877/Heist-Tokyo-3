@@ -15,7 +15,7 @@ interface OnboardingProps {
 
 interface ChatMessage {
   id: string;
-  role: "tokyo" | "user" | "system";
+  role: "moth" | "user" | "system";
   content: string;
   timestamp: Date;
   isNew?: boolean;
@@ -369,7 +369,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
           const data = await response.json();
           const apiMessages: ChatMessage[] = (data.messages || []).map((m: any, index: number) => ({
             id: m.id ? String(m.id) : `db_msg_${index}`,
-            role: (m.role === "user" ? "user" : "tokyo") as "user" | "tokyo",
+            role: (m.role === "user" ? "user" : "moth") as "user" | "moth",
             content: m.content || "",
             timestamp: m.created_at ? new Date(m.created_at) : new Date()
           }));
@@ -406,7 +406,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
       const timer = setTimeout(() => {
         const initMsg: ChatMessage = {
           id: "init_msg",
-          role: "tokyo",
+          role: "moth",
           content: "bestie, welcome to the inside. before we build your master aesthetic blueprint... what is the absolute worst fashion phase you've ever had, or what is your biggest styling ick right now? do not hold back, let's yap.",
           timestamp: new Date(),
           isNew: true
@@ -516,7 +516,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
       if (data && data.length > 0) {
         const parsedHistory: ChatMessage[] = data.map((m: any, index: number) => ({
           id: m.id ? String(m.id) : `db_msg_${index}`,
-          role: (m.role === "user" ? "user" : "tokyo") as "user" | "tokyo",
+          role: (m.role === "user" ? "user" : "moth") as "user" | "moth",
           content: m.content || "",
           timestamp: m.created_at ? new Date(m.created_at) : new Date()
         }));
@@ -560,7 +560,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
         const data = await res.json();
         const oldMessages: ChatMessage[] = (data.messages || []).map((m: any, index: number) => ({
           id: m.id ? String(m.id) : `db_msg_old_${Date.now()}_${index}`,
-          role: (m.role === "user" ? "user" : "tokyo") as "user" | "tokyo",
+          role: (m.role === "user" ? "user" : "moth") as "user" | "moth",
           content: m.content || "",
           timestamp: m.created_at ? new Date(m.created_at) : new Date()
         }));
@@ -617,7 +617,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
     setIsTyping(true);
 
     try {
-      const response = await fetch(getApiUrl("/api/tokyo/chat"), {
+      const response = await fetch(getApiUrl("/api/moth/chat"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -667,8 +667,8 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
       setMessages((prev) => [
         ...prev,
         {
-          id: `tokyo_onboard_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
-          role: "tokyo",
+          id: `moth_onboard_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`,
+          role: "moth",
           content: replyText,
           timestamp: new Date(),
           isNew: true
@@ -713,8 +713,8 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
       setMessages((prev) => [
         ...prev,
         {
-          id: `tokyo_unlocked_${Date.now()}`,
-          role: "tokyo",
+          id: `moth_unlocked_${Date.now()}`,
+          role: "moth",
           content: hypeText,
           timestamp: new Date(),
           isNew: true
@@ -737,7 +737,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
         <div className="flex items-center space-x-2 md:space-x-4">
           <div className={`w-2.5 h-2.5 rounded-full ${isTyping ? "bg-[var(--primary-accent)] animate-ping" : "bg-[var(--primary-accent)]"}`} />
           <span className="text-xs md:text-sm font-black text-[var(--text-primary)] tracking-tight">
-            Tokyo - powered by Heist.
+            Moth - powered by Heist.
           </span>
           {superragStatus !== null && userEmail.toLowerCase().trim() === "shravan.p1877@gmail.com" && (
             <span className={`text-[10px] md:text-[11px] font-extrabold uppercase py-1 px-3 border rounded-xl shadow-xs transition duration-200 flex items-center gap-1.5 ${
@@ -793,7 +793,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
               {showRestorePrompt && (
                 <div className="bg-slate-100 border-2 border-slate-400 p-4 rounded-2xl flex flex-col md:flex-row items-center justify-between gap-3 shadow-md animate-bounce-short">
                   <div className="text-left">
-                    <p className="text-xs font-black uppercase tracking-widest text-slate-600">🧠 Tokyo remembers everything from previous chats.</p>
+                    <p className="text-xs font-black uppercase tracking-widest text-slate-600">🧠 Moth remembers everything from previous chats.</p>
                     <p className="text-sm font-extrabold text-black">Restore your custom styling parameters seamlessly.</p>
                   </div>
                   <button
@@ -836,7 +836,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                       </div>
                     )}
                     <span className="text-[10px] text-[var(--text-secondary)] mt-1.5 uppercase tracking-widest px-1 font-mono font-bold select-none opacity-80">
-                      {msg.role === "tokyo" ? "Tokyo" : "Me"} • {msgTime}
+                      {msg.role === "moth" ? "Moth" : "Me"} • {msgTime}
                     </span>
                   </div>
                 );
@@ -851,7 +851,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                     referrerPolicy="no-referrer"
                     style={{ animationDuration: '2.5s', animationTimingFunction: 'linear' }}
                   />
-                  <span className="text-[10px] uppercase tracking-widest font-mono font-black animate-pulse text-[var(--primary-accent)]">Tokyo is formulating...</span>
+                  <span className="text-[10px] uppercase tracking-widest font-mono font-black animate-pulse text-[var(--primary-accent)]">Moth is formulating...</span>
                 </div>
               )}
 
@@ -872,7 +872,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                     paywallActive 
                       ? "Master styling blueprints locking..." 
                       : isTyping
-                        ? "Tokyo is formulating coordinates..."
+                        ? "Moth is formulating coordinates..."
                         : "Type here to chat..."
                   }
                   disabled={paywallActive || isTyping}
@@ -926,7 +926,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                     </GsapSerifHeader>
                     
                     <p className="text-xs text-slate-600 font-bold px-4 leading-relaxed font-sans max-w-sm mx-auto">
-                      Tokyo has compiled your styling coordinates. Upgrade your allowance tier to remove limits and unlock continuing conversation.
+                      Moth has compiled your styling coordinates. Upgrade your allowance tier to remove limits and unlock continuing conversation.
                     </p>
                   </div>
 
@@ -935,7 +935,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                     {[
                       { 
                         key: "core", 
-                        title: "Tokyo Core", 
+                        title: "Moth Core", 
                         cost: "₹149/mo",
                         tokens: "4.5M Monthly Tokens", 
                         photos: "10 daily photo queries", 
@@ -943,7 +943,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                       },
                       { 
                         key: "flux", 
-                        title: "Tokyo Flex", 
+                        title: "Moth Flex", 
                         cost: "₹299/mo",
                         tokens: "8.0M Monthly Tokens", 
                         photos: "30 daily photo queries", 
@@ -951,7 +951,7 @@ export default function Onboarding({ userEmail, userId, onLogout }: OnboardingPr
                       },
                       { 
                         key: "unlocked", 
-                        title: "Tokyo Unlocked", 
+                        title: "Moth Unlocked", 
                         cost: "₹499/mo",
                         tokens: "Unlimited AI Tokens", 
                         photos: "50 daily photo queries", 

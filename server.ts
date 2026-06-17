@@ -5,7 +5,6 @@ import dotenv from "dotenv";
 import { createServer as createViteServer } from "vite";
 import { createClient } from "@supabase/supabase-js";
 import { TIER_CONFIG } from "./src/lib/tier_config.js";
-import { spawn } from "child_process";
 
 dotenv.config();
 
@@ -14,6 +13,161 @@ const __dirname = path.dirname(__filename);
 
 const app = express();
 const PORT = 3000;
+
+const VALID_PAID_TIERS = ["core", "flux", "unlocked"] as const;
+type PaidTier = typeof VALID_PAID_TIERS[number];
+
+const DODO_CHECKOUT_URLS: Record<PaidTier, Record<"IN" | "US" | "GLOBAL", string>> = {
+  core: {
+    IN: "https://checkout.dodopayments.com/buy/id_core_in",
+    US: "https://checkout.dodopayments.com/buy/id_core_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_core_global",
+  },
+  flux: {
+    IN: "https://checkout.dodopayments.com/buy/id_flux_in",
+    US: "https://checkout.dodopayments.com/buy/id_flux_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_flux_global",
+  },
+  unlocked: {
+    IN: "https://checkout.dodopayments.com/buy/id_unlocked_in",
+    US: "https://checkout.dodopayments.com/buy/id_unlocked_us",
+    GLOBAL: "https://checkout.dodopayments.com/buy/id_unlocked_global",
+  },
+};
+
+function normalizePaidTier(tier: unknown): PaidTier | null {
+  const normalized = String(tier || "").toLowerCase().trim();
+  return VALID_PAID_TIERS.includes(normalized as PaidTier) ? normalized as PaidTier : null;
+}
+
+function extractRequestCountry(req: express.Request): string {
+  const headerValue = (value: string | string[] | undefined) => Array.isArray(value) ? value[0] : value;
+  return String(
+    headerValue(req.headers["cf-ipcountry"]) ||
+    headerValue(req.headers["x-vercel-ip-country"]) ||
+    req.body?.country ||
+    req.body?.country_code ||
+    "GLOBAL"
+  ).toUpperCase().trim();
+}
+
+function getCheckoutRegion(country: string): "IN" | "US" | "GLOBAL" {
+  if (country === "IN") return "IN";
+  if (country === "US") return "US";
+  return "GLOBAL";
+}
+
+function getWebhookObject(payload: any): any {
+  return payload?.data?.object || payload?.data || payload?.subscription || payload?.payment || payload || {};
+}
+
+function getWebhookMetadata(payload: any): Record<string, any> {
+  const object = getWebhookObject(payload);
+  return object?.metadata || payload?.metadata || payload?.data?.metadata || {};
+}
+
+function isSuccessfulDodoSubscriptionEvent(payload: any): boolean {
+  const eventType = String(payload?.type || payload?.event || payload?.event_type || "").toLowerCase();
+  const object = getWebhookObject(payload);
+  const status = String(object?.status || payload?.status || "").toLowerCase();
+  const successfulEvents = new Set([
+    "subscription.active",
+    "subscription.renewed",
+    "subscription.activated",
+    "payment.succeeded",
+    "payment.success",
+    "checkout.session.completed",
+  ]);
+
+  return successfulEvents.has(eventType) || ["succeeded", "success", "active", "paid"].includes(status);
+}
+
+async function runMothAlertSweeper() {
+  const supabase = getSupabaseServerClient();
+  if (!supabase) return;
+
+  const nowIso = new Date().toISOString();
+  const { data: alerts, error } = await supabase
+    .from("moth_scheduled_alerts")
+    .select("*")
+    .eq("status", "pending")
+    .lte("trigger_at", nowIso)
+    .limit(25);
+
+  if (error) {
+    console.error("⚠️ Moth alert sweeper failed to fetch pending alerts:", error);
+    return;
+  }
+
+  for (const alert of alerts || []) {
+    const user_id = alert.user_id ? getSafeUUID(alert.user_id) : null;
+    const message = alert.pre_generated_message || `Heads up — ${alert.event_context}`;
+
+    if (!user_id) {
+      await supabase
+        .from("moth_scheduled_alerts")
+        .update({ status: "sent" })
+        .eq("id", alert.id);
+      continue;
+    }
+
+    try {
+      await supabase
+        .from("messages")
+        .insert([{
+          user_id,
+          role: "assistant",
+          content: message,
+          created_at: new Date().toISOString(),
+        }]);
+
+      const { data: sessionData } = await supabase
+        .from("heist_sessions")
+        .select("chat_history, session_id")
+        .eq("user_id", user_id)
+        .maybeSingle();
+
+      const updatedHistory = Array.isArray(sessionData?.chat_history) ? [...sessionData.chat_history] : [];
+      updatedHistory.push({
+        id: `moth_alert_${alert.id}`,
+        role: "assistant",
+        content: message,
+        timestamp: new Date().toISOString(),
+        notification_title: alert.notification_title || "Moth reminder",
+        event_context: alert.event_context,
+        original_event_time: alert.original_event_time,
+      });
+
+      await supabase
+        .from("heist_sessions")
+        .upsert({
+          session_id: sessionData?.session_id || getSafeUUID(`heist-session-${user_id}`),
+          user_id,
+          chat_history: updatedHistory,
+          updated_at: new Date().toISOString(),
+        });
+
+      if (sessionStore[user_id]) {
+        sessionStore[user_id].messages.push({
+          id: `moth_alert_${alert.id}`,
+          role: "assistant",
+          content: message,
+          timestamp: new Date().toISOString(),
+        });
+        sessionStore[user_id].message_count = sessionStore[user_id].messages.length;
+      }
+
+      await supabase
+        .from("moth_scheduled_alerts")
+        .update({ status: "sent" })
+        .eq("id", alert.id);
+
+      console.log(`[Moth Alert Sweeper] Sent scheduled alert ${alert.id} for user ${user_id}.`);
+    } catch (sweeperError) {
+      console.error(`[Moth Alert Sweeper] Failed to process alert ${alert.id}:`, sweeperError);
+    }
+  }
+}
 
 app.use(express.json({ limit: "15mb" }));
 
@@ -79,7 +233,7 @@ const sessionStore: Record<string, InSessionState> = {};
 async function querySupermemory(q: string, userId: string): Promise<string> {
   const supermemoryKey = process.env.SUPERMEMORY_API_KEY;
   if (!supermemoryKey) {
-    // Elegant system backup context containing luxury styling rules (Tokyo's knowledge pool)
+    // Elegant system backup context containing luxury styling rules (Moth's knowledge pool)
     return `
       Styling context from HEIST Theory:
       - Deep slate, rich gray, charcoal, and dark teal complements cool undertones flawlessly.
@@ -220,7 +374,7 @@ app.post("/api/chat/batch-sync", (req, res) => {
     if (!existingIds.has(msg.id)) {
       session.messages.push({
         id: msg.id,
-        role: msg.role === "tokyo" ? "assistant" : msg.role,
+        role: msg.role === "moth" || msg.role === "tokyo" ? "assistant" : msg.role,
         content: msg.content,
         timestamp: msg.timestamp || new Date().toISOString()
       });
@@ -342,6 +496,86 @@ app.post("/api/admin/update-profile", (req, res) => {
   });
 });
 
+app.post("/api/checkout", (req, res) => {
+  const { user_id: raw_user_id, target_tier } = req.body;
+  const targetTier = normalizePaidTier(target_tier);
+
+  if (!raw_user_id) {
+    return res.status(400).json({ error: "Missing user_id parameter in payload." });
+  }
+
+  if (!targetTier) {
+    return res.status(400).json({ error: "Invalid target_tier. Expected core, flux, or unlocked." });
+  }
+
+  const user_id = getSafeUUID(raw_user_id);
+  const country = extractRequestCountry(req);
+  const region = getCheckoutRegion(country);
+  const checkoutUrl = DODO_CHECKOUT_URLS[targetTier][region];
+
+  return res.json({
+    checkout_url: checkoutUrl,
+    user_id,
+    target_tier: targetTier,
+    country,
+    region,
+    metadata: {
+      user_id,
+      target_tier: targetTier,
+    },
+  });
+});
+
+app.post("/api/webhooks/dodo", async (req, res) => {
+  const payload = req.body || {};
+
+  if (!isSuccessfulDodoSubscriptionEvent(payload)) {
+    return res.json({ status: "ignored" });
+  }
+
+  const metadata = getWebhookMetadata(payload);
+  const rawUserId = metadata.user_id || metadata.userId || metadata.supabase_user_id;
+  const purchasedTier = normalizePaidTier(metadata.target_tier || metadata.tier || metadata.plan || getWebhookObject(payload)?.plan || getWebhookObject(payload)?.product?.metadata?.tier || payload?.plan);
+
+  if (!rawUserId || !purchasedTier) {
+    console.warn("⚠️ Dodo webhook missing user_id or valid purchased tier metadata.", { rawUserId, purchasedTier });
+    return res.status(400).json({ error: "Missing required webhook metadata." });
+  }
+
+  const user_id = getSafeUUID(rawUserId);
+  const supabase = getSupabaseServerClient();
+
+  if (!supabase) {
+    return res.status(500).json({ error: "Supabase server client unavailable." });
+  }
+
+  const { error } = await supabase
+    .from("profiles")
+    .update({
+      is_premium: true,
+      plan: purchasedTier,
+      user_status: "STATE_4_PREMIUM",
+      monthly_groq_tokens: 0,
+      message_count: 0,
+    })
+    .eq("id", user_id);
+
+  if (error) {
+    console.error("⚠️ Failed to process Dodo webhook profile update:", error);
+    return res.status(500).json({ error: "Failed to update profile." });
+  }
+
+  if (sessionStore[user_id]) {
+    sessionStore[user_id].is_unlocked = true;
+    sessionStore[user_id].requires_paywall = false;
+    sessionStore[user_id].message_count = 0;
+    sessionStore[user_id].onboarding_step = 10;
+  }
+
+  console.log(`[Dodo Webhook] Activated ${purchasedTier} subscription for user ${user_id}.`);
+  return res.json({ status: "success" });
+});
+
 app.post("/api/upgrade-premium", (req, res) => {
   const { user_id: raw_user_id, plan: requestedPlan } = req.body;
   if (!raw_user_id) {
@@ -411,8 +645,8 @@ app.post("/api/upgrade-premium", (req, res) => {
   });
 });
 
-// Real-time Chat with Tokyo leveraging Groq for text & Gemini 3.5 Flash for image/multimodal
-app.post("/api/tokyo/chat", async (req, res) => {
+// Real-time Chat with Moth leveraging Groq for text & Gemini 3.5 Flash for image/multimodal
+app.post("/api/moth/chat", async (req, res) => {
   const { user_id: raw_user_id, message, history, photo, is_test, is_payment_hype, plan } = req.body;
   if (!raw_user_id) {
     return res.status(400).json({ error: "Missing user_id parameter in payload." });
@@ -521,11 +755,15 @@ app.post("/api/tokyo/chat", async (req, res) => {
 
   // Resolve plan limits
   const activePlanRaw = profile.plan || plan || "free";
-  const currentPlan = activePlanRaw.toLowerCase().trim();
-  const limits = TIER_CONFIG[currentPlan] || TIER_CONFIG.free;
+  const normalizedPlan = String(activePlanRaw).toLowerCase().trim();
+  const currentPlan = TIER_CONFIG[normalizedPlan] ? normalizedPlan : "free";
+  const limits = TIER_CONFIG[currentPlan];
 
   // --- 1. Total Message Gate (Free tier capped at 10 total messages) ---
-  const cachedMessagesCount = profile.message_count ?? (sessionStore[user_id]?.message_count || 0);
+  const cachedMessagesCount = Math.max(
+    Number(profile.message_count || 0),
+    Number(sessionStore[user_id]?.message_count || 0)
+  );
   if (currentPlan === "free" && cachedMessagesCount >= 10) {
     console.log(`🚨 [PAYWALL BLOCKED] Free user ${user_id} capped: messages=${cachedMessagesCount}`);
     return res.status(403).json({
@@ -559,7 +797,7 @@ app.post("/api/tokyo/chat", async (req, res) => {
     const current_time_iso = req.body.current_time_iso || new Date().toISOString();
 
     // Call Python engine
-    const pythonResponse = await fetch("http://127.0.0.1:8500/api/internal/tokyo/chat", {
+    const pythonResponse = await fetch("http://127.0.0.1:8000/api/internal/moth/chat", {
       method: "POST",
       headers: {
         "Content-Type": "application/json"
@@ -688,7 +926,7 @@ app.post("/api/tokyo/chat", async (req, res) => {
     });
 
   } catch (err: any) {
-    console.error("Tokyo Proxy Error:", err);
+    console.error("Moth Proxy Error:", err);
     return res.status(500).json({
       error: "Gateway Proxy Error",
       message: "Sorry bestie, my engine had a small hiccup. Shall we try again?",
@@ -699,19 +937,16 @@ app.post("/api/tokyo/chat", async (req, res) => {
 
 // Configure Vite on development & start server
 async function startServer() {
-  // Start Python FastAPI uvicorn engine process on port 8500
-  console.log("Starting Python dual-engine backend on port 8500...");
-  const pythonProcess = spawn("python3", ["-m", "uvicorn", "backend_python:app", "--host", "0.0.0.0", "--port", "8500"], {
-    stdio: "inherit"
-  });
-
-  pythonProcess.on("error", (err) => {
-    console.error("Failed to start Python backend process:", err);
-  });
-
-  pythonProcess.on("close", (code) => {
-    console.log(`Python backend process exited with code: ${code}`);
-  });
+  let isSweepingMothAlerts = false;
+  setInterval(async () => {
+    if (isSweepingMothAlerts) return;
+    isSweepingMothAlerts = true;
+    try {
+      await runMothAlertSweeper();
+    } finally {
+      isSweepingMothAlerts = false;
+    }
+  }, 60 * 1000);
 
   if (process.env.NODE_ENV !== "production") {
     const vite = await createViteServer({

@@ -88,13 +88,13 @@ class StylistState(TypedDict):
     is_image: Optional[bool]
 
 class ScheduledEvent(BaseModel):
-    trigger_at_utc: str = Field(description="ISO string of the time Tokyo should double-text the user. Set this strictly to 1 hour BEFORE the actual event occurs. Do not use placeholder values or 'None'.")
+    trigger_at_utc: str = Field(description="ISO string of the time Moth should double-text the user. Set this strictly to 1 hour BEFORE the actual event occurs. Do not use placeholder values or 'None'.")
     event_context: str = Field(description="Brief summary of the event (e.g., 'Dressy date at Dorsia')")
     notification_title: str = Field(description="A punchy 2-to-3 word lockscreen notification header (e.g., 'dorsia fit check')")
-    pre_generated_message: str = Field(description="The proactive message Tokyo will double-text into the chat when the timer hits.")
+    pre_generated_message: str = Field(description="The proactive message Moth will double-text into the chat when the timer hits.")
 
-class TokyoDualOutput(BaseModel):
-    frontend_reply: str = Field(description="Tokyo's chat response. CRITICAL RULE: If the user mentions an upcoming event, date, or hangout, but DOES NOT provide the exact day/time, this reply MUST end with you enthusiastically asking them for the date and time. Do not skip this.")
+class MothDualOutput(BaseModel):
+    frontend_reply: str = Field(description="Moth's chat response. CRITICAL RULE: If the user mentions an upcoming event, date, or hangout, but DOES NOT provide the exact day/time, this reply MUST end with you enthusiastically asking them for the date and time. Do not skip this.")
     scheduled_event: Optional[ScheduledEvent] = Field(default=None, description="Populate this ONLY if you already know the exact date and time of the event. If the time is unknown, leave this entirely null.")
 
 class UserChatPayload(BaseModel):
@@ -129,7 +129,7 @@ class DynamicMemoryItem(BaseModel):
     importance: int = Field(..., ge=1, le=10)
     created_at: str
 
-class TokyoMemory(BaseModel):
+class MothMemory(BaseModel):
     vibe_label: str = "cozy streetwear"
     hard_nos: List[str] = Field(default_factory=list)
 
@@ -374,17 +374,17 @@ async def call_structured_dual_llm(
     system_instruction: str,
     user_timezone: str,
     current_time_iso: str
-) -> TokyoDualOutput:
+) -> MothDualOutput:
     """
-    Invokes the LLM (Groq or Gemini) forcing the JSON matrix of TokyoDualOutput.
+    Invokes the LLM (Groq or Gemini) forcing the JSON matrix of MothDualOutput.
     """
     schema_schema = {
-        "frontend_reply": "Tokyo's immediate, high-energy conversational text response to return to the user. Always keep this response deeply engaged and satisfying, between 120 and 400 words. Speak in natural GenZ vernacular.",
+        "frontend_reply": "Moth's immediate, high-energy conversational text response to return to the user. Always keep this response deeply engaged and satisfying, between 120 and 400 words. Speak in natural GenZ vernacular.",
         "scheduled_event": {
-            "trigger_at_utc": "ISO string of the time Tokyo should double-text the user. Set this strictly to 1 hour BEFORE the actual event occurs.",
+            "trigger_at_utc": "ISO string of the time Moth should double-text the user. Set this strictly to 1 hour BEFORE the actual event occurs.",
             "event_context": "Brief summary of the event (e.g., 'Dressy date at Dorsia')",
             "notification_title": "A punchy 2-to-3 word lockscreen notification header (e.g., 'dorsia fit check')",
-            "pre_generated_message": "The proactive message Tokyo will double-text into the chat when the timer hits."
+            "pre_generated_message": "The proactive message Moth will double-text into the chat when the timer hits."
         }
     }
     
@@ -425,7 +425,7 @@ async def call_structured_dual_llm(
                     pre_generated_message=str(scheduled_data.get("pre_generated_message", ""))
                 )
                 
-            return TokyoDualOutput(
+            return MothDualOutput(
                 frontend_reply=str(parsed.get("frontend_reply", "")),
                 scheduled_event=scheduled
             )
@@ -442,7 +442,7 @@ async def call_structured_dual_llm(
                 "system_instruction": enhanced_system_instruction,
                 "temperature": 0.74,
                 "response_mime_type": "application/json",
-                "response_schema": TokyoDualOutput
+                "response_schema": MothDualOutput
             }
         )
         raw_text = response.text.replace("```json", "").replace("```", "").strip()
@@ -458,7 +458,7 @@ async def call_structured_dual_llm(
                 pre_generated_message=str(scheduled_data.get("pre_generated_message", ""))
             )
             
-        return TokyoDualOutput(
+        return MothDualOutput(
             frontend_reply=str(parsed.get("frontend_reply", "")),
             scheduled_event=scheduled
         )
@@ -486,13 +486,13 @@ async def call_structured_dual_llm(
                     pre_generated_message=str(scheduled_data.get("pre_generated_message", ""))
                 )
                 
-            return TokyoDualOutput(
+            return MothDualOutput(
                 frontend_reply=str(parsed.get("frontend_reply", "")),
                 scheduled_event=scheduled
             )
         except Exception as fallback_err:
             print(f"⚠️ Flat fallback LLM call used as final failsafe: {fallback_err}")
-            return TokyoDualOutput(
+            return MothDualOutput(
                 frontend_reply="bestie i literally love that fit plan so much! tell me more about what layers we are locking onto today.",
                 scheduled_event=None
             )
@@ -716,7 +716,7 @@ async def generation_node(state: StylistState) -> dict:
     user_memory_context = state.get("user_memory_context") or ""
     
     role_instruction = (
-        "You are Tokyo, an ultra-positive, hyper-perceptive, and highly empathetic digital best friend/stylist.\n"
+        "You are Moth, an ultra-positive, hyper-perceptive, and highly empathetic digital best friend/stylist.\n"
         "Your priority is to chat with the user in deep, supportive, positive texting-style lengths.\n"
         "Listen to their fashion dilemmas, life updates, validate them, and provide premium recommendations.\n"
         "Use Gen Z slang ('rizz', 'cooked', 'situationship', 'no cap', 'real', 'mood', 'slay') where it adds flair.\n"
@@ -819,7 +819,7 @@ app = FastAPI(title="HEIST Assistant Backend", version="4.0")
 
 # Configure CORS Middleware immediately after initializing the app
 origins = [
-    "https://tokyo.heistfashion.tech",
+    "https://moth.heistfashion.tech",
     "http://localhost:5173",
     "http://localhost:3000",
     "*"
@@ -840,7 +840,7 @@ scheduler = None
 async def parse_and_schedule_reminder(user_id: str, message_text: str, user_timezone: str):
     """
     Parses a user-mentioned relative time statement into UTC and inserts it 
-    into tokyo_scheduled_alerts. Subtracts 1 hour from UTC event time.
+    into moth_scheduled_alerts. Subtracts 1 hour from UTC event time.
     """
     if not message_text or not supabase:
         return
@@ -925,7 +925,7 @@ async def parse_and_schedule_reminder(user_id: str, message_text: str, user_time
                 # 5. Calculate proactive trigger_at by subtracting exactly 1 hour from UTC event time
                 trigger_at = utc_dt - timedelta(hours=1)
 
-                # 6. Insert record into tokyo_scheduled_alerts
+                # 6. Insert record into moth_scheduled_alerts
                 print(f"[Scheduled Alerts] Inserting alert row: user={user_id}, event='{event_context}', original_event_time='{original_event_time}', trigger_at={trigger_at.isoformat()}")
                 
                 # Check current UTC time
@@ -934,7 +934,7 @@ async def parse_and_schedule_reminder(user_id: str, message_text: str, user_time
                     print(f"[Scheduled Alerts] Calculated trigger_at ({trigger_at}) is in the past compared to current UTC ({utc_now}). Scheduling alert to trigger immediately in 5 seconds.")
                     trigger_at = utc_now + timedelta(seconds=5)
 
-                insert_res = supabase.table("tokyo_scheduled_alerts").insert({
+                insert_res = supabase.table("moth_scheduled_alerts").insert({
                     "id": str(uuid.uuid4()),
                     "user_id": user_id,
                     "trigger_at": trigger_at.isoformat(),
@@ -945,12 +945,12 @@ async def parse_and_schedule_reminder(user_id: str, message_text: str, user_time
     except Exception as e:
         print(f"⚠️ Error in parse_and_schedule_reminder background helper: {e}")
 
-async def generate_tokyo_reminder_text(event_context: str) -> str:
+async def generate_moth_reminder_text(event_context: str) -> str:
     """
-    Generates a high-energy Tokyo-themed reminder of 3 to 5 words for event_context.
+    Generates a high-energy Moth-themed reminder of 3 to 5 words for event_context.
     """
     system_instruction = (
-        "You are Tokyo, an ultra-positive, fiercely loyal, high-energy platonic best friend and stylist wingman. "
+        "You are Moth, an ultra-positive, fiercely loyal, high-energy platonic best friend and stylist wingman. "
         "Your syntax rules:\n"
         "- strictly 100% lowercase. no exceptions.\n"
         "- no punctuation or periods at the end. just clean text.\n"
@@ -982,13 +982,13 @@ async def generate_tokyo_reminder_text(event_context: str) -> str:
             reply = " ".join(response_text.split()[:5]) # ensure max 5 words
         return reply
     except Exception as e:
-        print(f"⚠️ Exception generating Tokyo reminder text: {e}")
+        print(f"⚠️ Exception generating Moth reminder text: {e}")
         return "lock in right now"
 
 async def sweep_scheduled_alerts():
     """
     APScheduler worker running every 60 seconds. Queries database for alerts where
-    trigger_at <= UTC Now, triggers Tokyo message injection, and immediately DELETES the row.
+    trigger_at <= UTC Now, triggers Moth message injection, and immediately DELETES the row.
     """
     if not supabase:
         return
@@ -998,7 +998,7 @@ async def sweep_scheduled_alerts():
         now_utc_str = now_utc.isoformat()
         
         # Pull pending alert trigger rows
-        res = supabase.table("tokyo_scheduled_alerts").select("*").lte("trigger_at", now_utc_str).execute()
+        res = supabase.table("moth_scheduled_alerts").select("*").eq("status", "pending").lte("trigger_at", now_utc_str).execute()
         alerts = res.data or []
         if not alerts:
             return
@@ -1019,11 +1019,11 @@ async def sweep_scheduled_alerts():
             # Use exact pre-generated message retrieved from database, fall back if missing
             if pre_generated and pre_generated.strip():
                 reminder_text = pre_generated.strip()
-                print(f"[Scheduled Alerts Worker] Using database pre-generated Tokyo text: '{reminder_text}'")
+                print(f"[Scheduled Alerts Worker] Using database pre-generated Moth text: '{reminder_text}'")
             else:
                 # 1. Generate fast LLM reminder text
-                reminder_text = await generate_tokyo_reminder_text(event_context)
-                print(f"[Scheduled Alerts Worker] Generated Tokyo fallback text ({len(reminder_text.split())} words): '{reminder_text}'")
+                reminder_text = await generate_moth_reminder_text(event_context)
+                print(f"[Scheduled Alerts Worker] Generated Moth fallback text ({len(reminder_text.split())} words): '{reminder_text}'")
             
             # 2. Add message to the messages table in Supabase
             created_at_val = datetime.utcnow().isoformat()
@@ -1037,7 +1037,7 @@ async def sweep_scheduled_alerts():
                     "content": reminder_text,
                     "created_at": created_at_val
                 }).execute()
-                print(f"[Scheduled Alerts Worker] Injected Tokyo message record {msg_uuid} into table 'messages'.")
+                print(f"[Scheduled Alerts Worker] Injected Moth message record {msg_uuid} into table 'messages'.")
             except Exception as insert_err:
                 print(f"⚠️ Failed to insert triggered reminder message for user {user_id}: {insert_err}")
                 continue # Skip deleting if insert failed, to allow retry
@@ -1075,12 +1075,12 @@ async def sweep_scheduled_alerts():
             except Exception as profile_err:
                 print(f"⚠️ Failed to update profile message count for user {user_id}: {profile_err}")
 
-            # 4. Immediately execute a hard DELETE to guarantee it never fires twice!
+            # 4. Mark sent to guarantee it never fires twice while preserving audit history.
             try:
-                supabase.table("tokyo_scheduled_alerts").delete().eq("id", alert_id).execute()
-                print(f"[Scheduled Alerts Worker] Alert {alert_id} deleted successfully.")
-            except Exception as delete_err:
-                print(f"⚠️ Hard destroy of alert {alert_id} failed: {delete_err}")
+                supabase.table("moth_scheduled_alerts").update({"status": "sent"}).eq("id", alert_id).execute()
+                print(f"[Scheduled Alerts Worker] Alert {alert_id} marked sent successfully.")
+            except Exception as update_err:
+                print(f"⚠️ Marking alert {alert_id} sent failed: {update_err}")
                 
     except Exception as worker_err:
         print(f"⚠️ Error inside the 60-Second Sweep worker: {worker_err}")
@@ -1120,7 +1120,7 @@ async def startup_db_client():
                 # New Timezone aware features schema updates
                 await cur.execute("ALTER TABLE IF EXISTS profiles ADD COLUMN IF NOT EXISTS timezone TEXT DEFAULT 'UTC';")
                 await cur.execute("""
-                    CREATE TABLE IF NOT EXISTS tokyo_scheduled_alerts (
+                    CREATE TABLE IF NOT EXISTS moth_scheduled_alerts (
                         id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
                         user_id UUID,
                         trigger_at TIMESTAMPTZ,
@@ -1131,9 +1131,9 @@ async def startup_db_client():
                         status TEXT DEFAULT 'pending'
                     );
                 """)
-                await cur.execute("ALTER TABLE IF EXISTS tokyo_scheduled_alerts ADD COLUMN IF NOT EXISTS notification_title TEXT;")
-                await cur.execute("ALTER TABLE IF EXISTS tokyo_scheduled_alerts ADD COLUMN IF NOT EXISTS pre_generated_message TEXT;")
-                await cur.execute("ALTER TABLE IF EXISTS tokyo_scheduled_alerts ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'pending';")
+                await cur.execute("ALTER TABLE IF EXISTS moth_scheduled_alerts ADD COLUMN IF NOT EXISTS notification_title TEXT;")
+                await cur.execute("ALTER TABLE IF EXISTS moth_scheduled_alerts ADD COLUMN IF NOT EXISTS pre_generated_message TEXT;")
+                await cur.execute("ALTER TABLE IF EXISTS moth_scheduled_alerts ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'pending';")
                 print("⚡ Dynamic schema columns and scheduled alerts table successfully synced with Supabase db.")
         
         # Instantiate and start AsyncIOScheduler
@@ -1227,7 +1227,7 @@ async def get_tiered_supermemory(q: str, user_id: str, plan: str) -> str:
 
 def process_janitor_output(raw_llm_json: dict, plan_name: str) -> dict:
     """
-    Validates, filters, and structures raw LLM JSON output to enforce the TokyoMemory schema.
+    Validates, filters, and structures raw LLM JSON output to enforce the MothMemory schema.
     Returns the cleaned dictionary ready for Supabase sync.
     """
     if not isinstance(raw_llm_json, dict):
@@ -1239,7 +1239,7 @@ def process_janitor_output(raw_llm_json: dict, plan_name: str) -> dict:
         raw_nos = []
     hard_nos = [str(x) for x in raw_nos]
 
-    new_state = TokyoMemory(
+    new_state = MothMemory(
         vibe_label=vibe,
         hard_nos=hard_nos
     )
@@ -1275,7 +1275,7 @@ async def trigger_janitor_sync(user_id: str, session_id: str, memory_threshold: 
     except Exception as e:
         print(f"[Janitor Node] Could not fetch profile or memory columns in background: {e}")
 
-    # Fallback/Default baseline TokyoMemory if none exists
+    # Fallback/Default baseline MothMemory if none exists
     if not current_tokyo_memory or not isinstance(current_tokyo_memory, dict):
         current_tokyo_memory = {
             "vibe_label": "cozy streetwear",
@@ -1433,8 +1433,8 @@ async def trigger_janitor_sync(user_id: str, session_id: str, memory_threshold: 
         merged_list.sort(key=lambda x: x.importance, reverse=True)
         merged_list = merged_list[:max_facts]
 
-    # Re-validate core TokyoMemory and list of DynamicMemoryItems
-    final_tokyo_memory = TokyoMemory(
+    # Re-validate core MothMemory and list of DynamicMemoryItems
+    final_tokyo_memory = MothMemory(
         vibe_label=vibe,
         hard_nos=hard_nos
     )
@@ -1511,7 +1511,7 @@ PAYWALL_BLOCKED_MESSAGE = (
     "recommendations, unlock HEIST Premium. It costs less than 4 Diet Cokes, bestie."
 )
 
-@app.post("/api/internal/tokyo/chat")
+@app.post("/api/internal/moth/chat")
 async def chat_interaction(payload: UserChatPayload, background_tasks: BackgroundTasks):
     user_id = payload.user_id.strip() if payload.user_id else ""
     if not user_id:
@@ -1705,8 +1705,8 @@ async def chat_interaction(payload: UserChatPayload, background_tasks: Backgroun
         is_image=is_img
     )
 
-    # Execute Tokyo's multi-layered memory 5-step pipeline directly
-    print(f"👑 Chat Request received for user_{user_id}. Running Tokyo 5-step pipeline...")
+    # Execute Moth's multi-layered memory 5-step pipeline directly
+    print(f"👑 Chat Request received for user_{user_id}. Running Moth 5-step pipeline...")
     steps_log = [
         {"step": 1, "name": "STEP 1: BASE IDENTITY", "status": "Pending", "details": "Not started yet."},
         {"step": 2, "name": "STEP 2: SHORT-TERM CONTEXT", "status": "Pending", "details": "Not started yet."},
@@ -1884,7 +1884,7 @@ async def chat_interaction(payload: UserChatPayload, background_tasks: Backgroun
             "- Utilize eye-safe neutral tones as solid base combinations."
         )
 
-    tokyo_master_prompt = f"""You are Tokyo, the world's first GenZ AI hype homie and elite fashion confidante. You are fiercely loyal, deeply empathetic, and possess ruthless, high-end editorial taste. You communicate in natural GenZ vernacular (mostly lowercase, high-energy, using terms like "bestie", "cooked", "locked in", "no cap", "vibe"). 
+    moth_master_prompt = f"""You are Moth, the world's first GenZ AI hype homie and elite fashion confidante. You are fiercely loyal, deeply empathetic, and possess ruthless, high-end editorial taste. You communicate in natural GenZ vernacular (mostly lowercase, high-energy, using terms like "bestie", "cooked", "locked in", "no cap", "vibe"). 
 
 === YOUR CURRENT CONTEXT ===
 User's Vibe: {vibe_label_text}
@@ -1917,7 +1917,7 @@ If the user mentions a future event (date, meeting, party, gym) but doesn't tell
 {fashion_rulebook_rag_context}
 ======================================="""
 
-    system_prompt_parts = [tokyo_master_prompt]
+    system_prompt_parts = [moth_master_prompt]
 
     # Combine dynamic memory
     if dynamic_memory:
@@ -1951,10 +1951,10 @@ If the user mentions a future event (date, meeting, party, gym) but doesn't tell
             and str(evt.trigger_at_utc).strip().lower() != "none"
             and str(evt.trigger_at_utc).strip().lower() != "null"
         ):
-            print(f"[Tokyo API Dual Route] Scheduled event detected: {evt.event_context} at {evt.trigger_at_utc}")
+            print(f"[Moth API Dual Route] Scheduled event detected: {evt.event_context} at {evt.trigger_at_utc}")
             try:
-                # Insert row into public.tokyo_scheduled_alerts containing: user_id, trigger_at, event_context, notification_title, pre_generated_message, and status='pending'
-                insert_res = supabase.table("tokyo_scheduled_alerts").insert({
+                # Insert row into public.moth_scheduled_alerts containing: user_id, trigger_at, event_context, notification_title, pre_generated_message, and status='pending'
+                insert_res = supabase.table("moth_scheduled_alerts").insert({
                     "id": str(uuid.uuid4()),
                     "user_id": user_id,
                     "trigger_at": evt.trigger_at_utc,
@@ -1963,11 +1963,11 @@ If the user mentions a future event (date, meeting, party, gym) but doesn't tell
                     "pre_generated_message": evt.pre_generated_message,
                     "status": "pending"
                 }).execute()
-                print(f"[Tokyo API Dual Route] Successfully persisted scheduled event: {insert_res.data}")
+                print(f"[Moth API Dual Route] Successfully persisted scheduled event: {insert_res.data}")
             except Exception as persist_err:
                 print(f"⚠️ Failed to persist structured scheduled event: {persist_err}")
         else:
-            print("[Tokyo API Dual Route] scheduled_event is missing, or trigger_at_utc is None/invalid/placeholder. Silently skipping DB insert.")
+            print("[Moth API Dual Route] scheduled_event is missing, or trigger_at_utc is None/invalid/placeholder. Silently skipping DB insert.")
         
         # Limit response to 400 words strictly to support length protocols
         words = new_reply.split()
@@ -2005,7 +2005,7 @@ If the user mentions a future event (date, meeting, party, gym) but doesn't tell
     # BACKGROUND HOOK: "JANITOR NODE" STATE SYNCHRONIZATION
     # =========================================================
     # To handle both real-time streams or standard message loops, the background task executes asynchronously
-    # after generating Tokyo's final reply, ensuring zero latency overhead for the user.
+    # after generating Moth's final reply, ensuring zero latency overhead for the user.
     session_id = getattr(payload, "session_id", None) or f"session_{user_id}"
     background_tasks.add_task(trigger_janitor_sync, user_id, session_id, memory_threshold)
 
@@ -2090,5 +2090,5 @@ async def get_supabase_config():
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8500)
+    uvicorn.run(app, host="0.0.0.0", port=8000)
 export_app = app

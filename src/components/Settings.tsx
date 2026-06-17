@@ -367,7 +367,7 @@ export default function Settings({ userEmail, userId, onLogout, onBack }: Settin
                 
                 <div className="space-y-2">
                   <p className="font-black text-[var(--text-primary)] uppercase tracking-wide">1. Acceptance of Terms</p>
-                  <p>By engaging with Tokyo Stylist (the "Service") operated via the HEIST backend system, you acknowledge and agree to be bound by these system-wide terms. If you do not accept these guidelines, access is strictly forbidden.</p>
+                  <p>By engaging with Moth Stylist (the "Service") operated via the HEIST backend system, you acknowledge and agree to be bound by these system-wide terms. If you do not accept these guidelines, access is strictly forbidden.</p>
                 </div>
 
                 <div className="space-y-2">

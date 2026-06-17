@@ -1,6 +1,6 @@
 {
   "name": "HEIST",
-  "description": "Premium D2C AI styling and grooming assistant with dual-layer Supermemory and Tokyo persona.",
+  "description": "Premium D2C AI styling and grooming assistant with dual-layer Supermemory and Moth persona.",
   "requestFramePermissions": [],
   "majorCapabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
